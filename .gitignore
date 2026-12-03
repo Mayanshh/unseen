@@ -1,0 +1,68 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# Next.js build output
+/.next/
+/out/
+/build/
+/dist/
+
+# Generated Next.js type declarations (if auto-regenerated)
+/next-env.d.ts
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+!.env.template
+
+# Testing & coverage
+/coverage/
+.nyc_output/
+playwright-report/
+test-results/
+
+# Logs & debug files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.DS_Store
+
+# TypeScript build info
+*.tsbuildinfo
+
+# Python / harness artifacts (tools/harness)
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Editor & IDE files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/settings.json
+!.vscode/tasks.json
+.idea/
+*.swp
+*.swo
+*~
+
+# Local temporary / scratch outputs
+*.tmp
+*.temp
+*.bak

@@ -1,0 +1,108 @@
+<!doctype html><meta charset=utf-8><body style="margin:0;background:#000"><canvas id=c width=1280 height=612></canvas>
+<script src="draco/gltf/draco_wasm_wrapper.js"></script><script src="basis/basis_transcoder.js"></script>
+<script>
+const Q=new URLSearchParams(location.search);
+const W=+Q.get('w')||1280,H=+Q.get('h')||612; const cv=document.getElementById('c'); cv.width=W; cv.height=H;
+const gl=cv.getContext('webgl2',{antialias:true,preserveDrawingBuffer:true});
+// ---------- math
+const M={ident:()=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]),
+mul(a,b){const o=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+j]*b[i*4+k];o[i*4+j]=s}return o},
+compose(p,q,s){const[x,y,z,w]=q;const x2=x+x,y2=y+y,z2=z+z,xx=x*x2,xy=x*y2,xz=x*z2,yy=y*y2,yz=y*z2,zz=z*z2,wx=w*x2,wy=w*y2,wz=w*z2;
+return new Float32Array([(1-(yy+zz))*s[0],(xy+wz)*s[0],(xz-wy)*s[0],0,(xy-wz)*s[1],(1-(xx+zz))*s[1],(yz+wx)*s[1],0,(xz+wy)*s[2],(yz-wx)*s[2],(1-(xx+yy))*s[2],0,p[0],p[1],p[2],1])},
+persp(fov,asp,n,f){const t=1/Math.tan(fov*Math.PI/360);return new Float32Array([t/asp,0,0,0,0,t,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0])},
+look(e,c,u=[0,1,0]){let z=[e[0]-c[0],e[1]-c[1],e[2]-c[2]];let l=Math.hypot(...z);z=z.map(v=>v/l);let x=[u[1]*z[2]-u[2]*z[1],u[2]*z[0]-u[0]*z[2],u[0]*z[1]-u[1]*z[0]];l=Math.hypot(...x);x=x.map(v=>v/l);const y=[z[1]*x[2]-z[2]*x[1],z[2]*x[0]-z[0]*x[2],z[0]*x[1]-z[1]*x[0]];
+return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-(x[0]*e[0]+x[1]*e[1]+x[2]*e[2]),-(y[0]*e[0]+y[1]*e[1]+y[2]*e[2]),-(z[0]*e[0]+z[1]*e[1]+z[2]*e[2]),1])}};
+// ---------- loaders
+let D,B;
+async function glb(url){const ab=await (await fetch(url)).arrayBuffer();const dv=new DataView(ab);const jl=dv.getUint32(12,true);const json=JSON.parse(new TextDecoder().decode(new Uint8Array(ab,20,jl)));
+ const bo=20+jl+8;const bin=(20+jl+8<=ab.byteLength)?new Uint8Array(ab,bo,dv.getUint32(20+jl,true)):new Uint8Array(0);return{json,bin}}
+function bv(g,i){const v=g.json.bufferViews[i];return g.bin.subarray(v.byteOffset||0,(v.byteOffset||0)+v.byteLength)}
+function accessor(g,i){const a=g.json.accessors[i];const v=g.json.bufferViews[a.bufferView];const n={SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type];const T={5126:Float32Array,5123:Uint16Array,5125:Uint32Array,5121:Uint8Array}[a.componentType];
+ const off=(v.byteOffset||0)+(a.byteOffset||0)+g.bin.byteOffset;return new T(g.bin.buffer.slice(off,off+a.count*n*T.BYTES_PER_ELEMENT))}
+async function geom(url){const g=await glb(url);const prim=g.json.meshes[0].primitives[0];const ext=prim.extensions&&prim.extensions.KHR_draco_mesh_compression;let pos,nor,uv,idx;
+ if(ext){const d=new D.Decoder();const buf=new D.DecoderBuffer();const bytes=bv(g,ext.bufferView);buf.Init(bytes,bytes.length);const m=new D.Mesh();const st=d.DecodeBufferToMesh(buf,m);if(!st.ok())throw new Error(url+' draco '+st.error_msg());
+  const att=(id,nc)=>{const a=d.GetAttributeByUniqueId(m,id);const n=m.num_points()*a.num_components();const ptr=D._malloc(n*4);d.GetAttributeDataArrayForAllPoints(m,a,D.DT_FLOAT32,n*4,ptr);const r=new Float32Array(D.HEAPF32.buffer,ptr,n).slice();D._free(ptr);return r};
+  pos=att(ext.attributes.POSITION);if('NORMAL' in ext.attributes)nor=att(ext.attributes.NORMAL);if('TEXCOORD_0' in ext.attributes)uv=att(ext.attributes.TEXCOORD_0);
+  const ni=m.num_faces()*3;const p=D._malloc(ni*4);d.GetTrianglesUInt32Array(m,ni*4,p);idx=new Uint32Array(D.HEAPF32.buffer,p,ni).slice();D._free(p);}
+ else{pos=accessor(g,prim.attributes.POSITION);if('NORMAL' in prim.attributes)nor=accessor(g,prim.attributes.NORMAL);if('TEXCOORD_0' in prim.attributes)uv=accessor(g,prim.attributes.TEXCOORD_0);idx=prim.indices!=null?Uint32Array.from(accessor(g,prim.indices)):Uint32Array.from({length:pos.length/3},(_,i)=>i)}
+ const node=g.json.nodes.find(n=>n.mesh!=null)||{};return{pos,nor,uv,idx,node}}
+async function ktx(url){const d=new Uint8Array(await (await fetch(url)).arrayBuffer());const f=new B.KTX2File(d);if(!f.isValid())throw new Error('bad ktx '+url);const w=f.getWidth(),h=f.getHeight();f.startTranscoding();
+ const sz=f.getImageTranscodedSizeInBytes(0,0,0,13);const out=new Uint8Array(sz);if(!f.transcodeImage(out,0,0,0,13,0,-1,-1))throw new Error('transcode '+url);f.close();f.delete();return{w,h,data:out}}
+function tex(t){const o=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,o);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,t.w,t.h,0,gl.RGBA,gl.UNSIGNED_BYTE,t.data);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return o}
+// ---------- gl
+function prog(vs,fs){const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));gl.attachShader(p,sh)}gl.linkProgram(p);return p}
+const P=prog(`#version 300 es
+in vec3 a;in vec2 u;in vec3 n;uniform mat4 mv,pr;out vec2 vu;out float vd;out vec3 vn;void main(){vec4 v=mv*vec4(a,1);vd=-v.z;vu=u;vn=mat3(mv)*n;gl_Position=pr*v;}`,`#version 300 es
+precision highp float;in vec2 vu;in float vd;in vec3 vn;uniform sampler2D t;uniform vec3 col;uniform float useT;uniform vec3 fogc;uniform vec2 fogr;out vec4 o;void main(){vec3 c=useT>.5?texture(t,vu).rgb:col;float f=smoothstep(fogr.x,fogr.y,vd);o=vec4(mix(c,fogc,f),1);}`);
+function upload(g){const vao=gl.createVertexArray();gl.bindVertexArray(vao);const buf=(d,loc,sz)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,d,gl.STATIC_DRAW);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,sz,gl.FLOAT,false,0,0)};
+ buf(g.pos,0,3);buf(g.uv||new Float32Array(g.pos.length/3*2),1,2);buf(g.nor||new Float32Array(g.pos.length),2,3);const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,g.idx,gl.STATIC_DRAW);return{vao,n:g.idx.length}}
+const ARCH={u0:.29,u1:.712,v0:0,v1:1,edge:[.78,.7]};
+function archUV(g){const p=g.pos,n=g.nor;let mn=[1e9,1e9],mx=[-1e9,-1e9];for(let i=0;i<p.length;i+=3){mn[0]=Math.min(mn[0],p[i]);mx[0]=Math.max(mx[0],p[i]);mn[1]=Math.min(mn[1],p[i+1]);mx[1]=Math.max(mx[1],p[i+1])}
+ const uv=new Float32Array(p.length/3*2);for(let i=0;i<p.length/3;i++){if(Math.abs(n[i*3+2])>.5){uv[i*2]=ARCH.u0+(p[i*3]-mn[0])/(mx[0]-mn[0])*(ARCH.u1-ARCH.u0);uv[i*2+1]=ARCH.v0+(mx[1]-p[i*3+1])/(mx[1]-mn[1])*(ARCH.v1-ARCH.v0)}else{uv[i*2]=ARCH.edge[0];uv[i*2+1]=ARCH.edge[1]}}return{...g,uv}}
+(async()=>{
+ D=await DracoDecoderModule({wasmBinary:await (await fetch('draco/gltf/draco_decoder.wasm')).arrayBuffer()});
+ B=await BASIS({wasmBinary:await (await fetch('basis/basis_transcoder.wasm')).arrayBuffer()});B.initializeBasis();window.KTXF=ktx;
+ const lay=await glb('models/objectsData.glb');const nodes=lay.json.nodes;const byName={};nodes.forEach((n,i)=>byName[n.name]=i);
+ const T=n=>({p:n.translation||[0,0,0],q:n.rotation||[0,0,0,1],s:n.scale||[1,1,1]});const place=nm=>T(nodes[byName[nm]]);
+ const grp=nm=>(nodes[byName[nm]].children||[]).map(c=>nodes[c].translation);
+ window.LAYOUT={cam:grp('cam'),tgt:grp('tgt'),nodes:nodes.map(n=>({name:n.name,...T(n)}))};
+ const names={room1:'room-1',room2:'room-2',arch:'arch-dc',rocks:'rocks',land:'land-group',chair:'chair',table:'table-3',pillows:'pillows',floor:'floor-dc'};
+ const G={};for(const k in names){G[k]=await geom('models/'+names[k]+'.glb');}
+ G.arch=archUV(G.arch);
+ window.NODEINFO=Object.fromEntries(Object.entries(G).map(([k,g])=>[k,g.node]));
+ const GG=['grass'];G.grass=await geom('models/grass-simple.glb');const texs={room1:'room-1',room2:'room-2',arch:'arch',rocks:'rocks',chair:'chair',table:'table',pillows:'pillows',ao:'ao'};const TX={};for(const k in texs)TX[k]=tex(await ktx('textures/'+texs[k]+'.ktx2'));
+ const U={};for(const k in G)U[k]=upload(G[k]);
+ // plane for water
+ const wy=0.00785,ws=3;const plane=upload({pos:new Float32Array([-ws,wy,-ws,ws,wy,-ws,ws,wy,ws,-ws,wy,ws]),idx:new Uint32Array([0,2,1,0,3,2])});
+
+ // ---------- grass (port of Grass.tsx sampling) ----------
+ const GP=prog(`#version 300 es
+ in vec3 a;in vec3 n;in vec4 m0;in vec4 m1;in vec4 m2;in vec4 m3;in vec3 ic;uniform mat4 mv,pr;uniform float uT;out vec3 vc;out float vd;out float vh;
+ void main(){mat4 im=mat4(m0,m1,m2,m3);float h=clamp(a.y/0.0103,0.,1.);vec3 p=a;vec3 ip=m3.xyz;float w=sin(uT*1.5+ip.x*85.+ip.z*60.)*.55+sin(uT*2.6+ip.z*150.+ip.x*40.)*.3;p.x+=w*h*h*.0016;p.z+=w*h*h*.0009;
+ vec4 v=mv*im*vec4(p,1);vd=-v.z;vh=h;vc=ic;gl_Position=pr*v;}`,`#version 300 es
+ precision highp float;in vec3 vc;in float vd,vh;uniform vec3 fogc;uniform vec2 fogr;uniform vec3 tip;out vec4 o;void main(){vec3 c=mix(vc*.82,mix(vc,tip,.55),vh);c*=mix(.78,1.12,vh);float f=smoothstep(fogr.x,fogr.y,vd);o=vec4(mix(c,fogc,f),1);}`);
+ function rng(seed){return()=>{seed|=0;seed=(seed+0x6d2b79f5)|0;let t=Math.imul(seed^(seed>>>15),1|seed);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296}}
+ const lt=place('land');const LM=M.compose(lt.p,lt.q,lt.s);
+ function xf(m,x,y,z){return[m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14]]}
+ const NG=+Q.get('ng')||30000;
+ const tris=[],cum=[];let total=0;{const P=G.land.pos,I=G.land.idx;for(let i=0;i<I.length;i+=3){const a=xf(LM,P[I[i]*3],P[I[i]*3+1],P[I[i]*3+2]),b=xf(LM,P[I[i+1]*3],P[I[i+1]*3+1],P[I[i+1]*3+2]),c=xf(LM,P[I[i+2]*3],P[I[i+2]*3+1],P[I[i+2]*3+2]);
+  const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];const nx=u[1]*v[2]-u[2]*v[1],ny=u[2]*v[0]-u[0]*v[2],nz=u[0]*v[1]-u[1]*v[0];const l=Math.hypot(nx,ny,nz);const area=l/2;if(area<1e-12||Math.abs(ny/l)<.35)continue;total+=area;cum.push(total);tris.push([a,b,c])}}
+ window.GRASSINFO={tris:tris.length,total};
+ const r=rng(1337);const MATS=new Float32Array(NG*16),COLS=new Float32Array(NG*3);
+ const hex=h=>[parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255];const c1=hex('#a77bb0'),c2=hex('#e3a6c4');
+ for(let i=0;i<NG;i++){const pick=r()*total;let lo=0,hi=cum.length-1;while(lo<hi){const mid=(lo+hi)>>1;if(cum[mid]<pick)lo=mid+1;else hi=mid}const t=tris[lo];let u=r(),v=r();if(u+v>1){u=1-u;v=1-v}
+  const pos=[0,1,2].map(k=>t[0][k]+(t[1][k]-t[0][k])*u+(t[2][k]-t[0][k])*v);const rx=(r()-.5)*.35,ry=r()*Math.PI*2,rz=(r()-.5)*.35;const s=.7+r()*.9;
+  // quaternion from euler XYZ
+  const cx=Math.cos(rx/2),sx=Math.sin(rx/2),cy=Math.cos(ry/2),sy=Math.sin(ry/2),cz=Math.cos(rz/2),sz=Math.sin(rz/2);
+  const q=[sx*cy*cz+cx*sy*sz,cx*sy*cz-sx*cy*sz,cx*cy*sz+sx*sy*cz,cx*cy*cz-sx*sy*sz];
+  MATS.set(M.compose(pos,q,[s,s,s]),i*16);const k=Math.pow(r(),1.4);COLS.set([c1[0]+(c2[0]-c1[0])*k,c1[1]+(c2[1]-c1[1])*k,c1[2]+(c2[2]-c1[2])*k],i*3);r();r();r();}
+ const gv=gl.createVertexArray();gl.bindVertexArray(gv);const gb=(d,loc,sz,div)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,d,gl.STATIC_DRAW);return b};
+ {const bp=gb(G.grass.pos);gl.bindBuffer(gl.ARRAY_BUFFER,bp);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+  const bn=gb(G.grass.nor||new Float32Array(G.grass.pos.length));gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.FLOAT,false,0,0);
+  const bm=gb(MATS);gl.bindBuffer(gl.ARRAY_BUFFER,bm);for(let k=0;k<4;k++){gl.enableVertexAttribArray(2+k);gl.vertexAttribPointer(2+k,4,gl.FLOAT,false,64,k*16);gl.vertexAttribDivisor(2+k,1)}
+  const bc=gb(COLS);gl.bindBuffer(gl.ARRAY_BUFFER,bc);gl.enableVertexAttribArray(6);gl.vertexAttribPointer(6,3,gl.FLOAT,false,0,0);gl.vertexAttribDivisor(6,1);
+  const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,G.grass.idx,gl.STATIC_DRAW);}
+ const GL_=(n)=>gl.getUniformLocation(GP,n);
+ window.GRASSN=G.grass.idx.length;window.GBOUNDS=(()=>{let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];for(let i=0;i<G.grass.pos.length;i+=3)for(let k=0;k<3;k++){mn[k]=Math.min(mn[k],G.grass.pos[i+k]);mx[k]=Math.max(mx[k],G.grass.pos[i+k])}return{mn,mx}})();
+ const g2=s=>Q.get(s)?Q.get(s).split(',').map(Number):null;
+ const L=nm=>gl.getUniformLocation(P,nm);
+ const mdlOf=nm=>{const t=place(nm);return M.compose(t.p,t.q,t.s)};
+ const list=[['room1','room-1','room1'],['room2','room-2','room2'],['arch','ho','arch'],['arch','conta','arch'],['rocks','rock','rocks'],['chair','chair','chair'],['table','table-3','table'],['pillows','pillow','pillows']];
+ window.R=(camP,look,fov,only)=>{
+  const on=k=>!only||only.includes(k);
+  const view=M.look(camP,look),proj=M.persp(fov,W/H,.002,6);
+  gl.enable(gl.DEPTH_TEST);gl.viewport(0,0,W,H);gl.clearColor(.89,.78,.83,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(P);
+  gl.uniformMatrix4fv(L('pr'),false,proj);gl.uniform3f(L('fogc'),.89,.776,.827);gl.uniform2f(L('fogr'),.16,1.15);
+  const draw=(u,mdl,t,col)=>{gl.uniformMatrix4fv(L('mv'),false,M.mul(view,mdl));gl.uniform1f(L('useT'),t?1:0);if(col)gl.uniform3f(L('col'),...col);if(t){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,t);gl.uniform1i(L('t'),0)}gl.bindVertexArray(u.vao);gl.drawElements(gl.TRIANGLES,u.n,gl.UNSIGNED_INT,0)};
+  gl.disable(gl.CULL_FACE);
+  for(const[k,nm,tx]of list)if(on(k))draw(U[k],mdlOf(nm),TX[tx]);
+  if(on('land'))draw(U.land,mdlOf('land'),null,[.66,.5,.68]);
+  if(on('grass')){gl.useProgram(GP);gl.uniformMatrix4fv(GL_('pr'),false,proj);gl.uniformMatrix4fv(GL_('mv'),false,view);gl.uniform1f(GL_('uT'),0);gl.uniform3f(GL_('fogc'),.89,.776,.827);gl.uniform2f(GL_('fogr'),.16,1.15);gl.uniform3f(GL_('tip'),.89,.65,.77);gl.bindVertexArray(gv);gl.drawElementsInstanced(gl.TRIANGLES,window.GRASSN,gl.UNSIGNED_INT,0,NG);gl.useProgram(P);}
+  if(on('water'))draw(plane,M.ident(),null,[.74,.70,.86]);
+  if(on('floor')){const s=.0193;draw(U.floor,M.compose([0,-.0012,0],[0,0,0,1],[s,s,s]),TX.ao);}
+ };
+ window.PIX=()=>{const px=new Uint8Array(W*H*4);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,px);let s='';for(let i=0;i<px.length;i+=0x8000)s+=String.fromCharCode.apply(null,px.subarray(i,i+0x8000));return btoa(s)};
+ const camP=g2('cam')||LAYOUT.cam[3],look=g2('look')||LAYOUT.tgt[1];window.R(camP,look,+Q.get('fov')||40,Q.get('only')?Q.get('only').split(','):null);
+ window.DONE=true;
+})().catch(e=>{window.ERR=String(e.stack||e);console.error(e)});
+</script>

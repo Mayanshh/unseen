@@ -1,0 +1,42 @@
+<!doctype html><meta charset=utf-8><body style="margin:0"><canvas id=c width=1920 height=916></canvas><script>
+const Q=new URLSearchParams(location.search);const W=1920,H=916;const cv=document.getElementById('c');const gl=cv.getContext('webgl2',{preserveDrawingBuffer:true});
+const reveal=+(Q.get('reveal')||1),wordIdx=+(Q.get('word')||0),wordMix=+(Q.get('wm')||0),wake=Q.get('wake')||'0.5,0.5';
+(async()=>{
+const frag=await (await fetch('fx_frag.glsl')).text();
+const img=new Image();img.src='scene_full.png';await img.decode();
+const mk=(src)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return t};
+// ---- text canvases: same layout maths as useHeadlineTexture (system fonts stand in for Inter Tight / Bodoni)
+const sans='Inter, sans-serif',serif='DejaVu Serif, serif';
+const L1='Creating the',L2='unexpected',EY='A BRAND, DIGITAL & MOTION STUDIO';const eyebrowY=.312,line1Y=.405,line2Y=.532,wf=.335;
+const mc=document.createElement('canvas').getContext('2d');mc.font='600 100px '+sans;
+const fs=100*(W*wf)/mc.measureText(L2).width,es=Math.max(11,fs*.17),cx=W/2,yEye=H*eyebrowY,y1=H*line1Y+fs*.3,y2=H*line2Y+fs*.34;
+const rw=Math.min(W,W*wf*1.45+es*4),rx0=cx-rw/2,ry0=yEye-es*2.4,ry1=y2+fs*.5,rh=ry1-ry0;
+const mkc=()=>{const c=document.createElement('canvas');c.width=Math.round(rw);c.height=Math.round(rh);const x=c.getContext('2d');x.setTransform(1,0,0,1,-rx0,-ry0);return{c,x}};
+const m=mkc(),a=mkc();let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
+function glyphs(x,text,font,sp,lo,hi,y){x.font=font;x.letterSpacing=sp+'px';const total=x.measureText(text).width;const ch=[...text];ch.forEach((c,i)=>{const upto=x.measureText(ch.slice(0,i+1).join('')).width,self=x.measureText(c).width;if(c!==' '){x.fillStyle='rgb('+Math.round((lo+rnd()*(hi-lo))*255)+',0,0)';x.fillText(c,cx-total/2+upto-self,y)}})}
+glyphs(m.x,L2,'600 '+fs+'px '+sans,-.045*fs,.3,1,y2);glyphs(m.x,L1,'italic 400 '+fs*1.02+'px '+serif,-.02*fs,.1,.7,y1);glyphs(m.x,EY,'500 '+es+'px '+sans,-.01*es,0,.35,yEye);
+m.x.font='500 '+es+'px '+sans;m.x.letterSpacing=(-.01*es)+'px';const tot=m.x.measureText(EY).width,st=cx-tot/2,sp=m.x.measureText(' ').width;const words=[];let acc='';
+EY.split(' ').forEach(w=>{const x0=st+m.x.measureText(acc).width,wd=m.x.measureText(w).width;words.push([(x0-sp*.45)/W,(x0+wd+sp*.45)/W]);a.x.font='italic 400 '+es*1.2+'px '+serif;a.x.letterSpacing='0px';const aw=a.x.measureText(w).width,k=Math.min(1,(wd+sp*.8)/aw);a.x.save();a.x.translate(x0+wd/2,yEye);a.x.scale(k,1);a.x.fillStyle='#fff';a.x.fillText(w,-aw/2,0);a.x.restore();acc+=w+' '});
+const cTop=(yEye-es*1.15-ry0)/rh,cBot=(yEye+es*.4-ry0)/rh;
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+const texS=mk(img);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);const texT=mk(m.c),texA=mk(a.c);
+const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS)){window.ERR=gl.getShaderInfoLog(o);throw new Error(window.ERR)}return o};
+const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,`#version 300 es
+in vec2 a;out vec2 vUv;void main(){vUv=a*.5+.5;gl_Position=vec4(a,0,1);}`));
+gl.attachShader(p,sh(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;uniform sampler2D inputBuffer;uniform vec2 resolution;in vec2 vUv;out vec4 o;
+#define texture2D texture
+`+frag+`
+void main(){vec4 c;mainImage(texture(inputBuffer,vUv),vUv,c);o=c;}`));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));gl.useProgram(p);
+const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const U=n=>gl.getUniformLocation(p,n);
+const bind=(i,t,n)=>{gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,t);gl.uniform1i(U(n),i)};bind(0,texS,'inputBuffer');bind(1,texT,'uText');bind(2,texA,'uAlt');
+gl.uniform2f(U('resolution'),W,H);gl.uniform1f(U('uTime'),+(Q.get('t')||4));gl.uniform1f(U('uAspect'),W/H);gl.uniform1f(U('uVel'),0);gl.uniform1f(U('uReveal'),reveal);gl.uniform1f(U('uCA'),1);gl.uniform1f(U('uLeak'),1);gl.uniform1f(U('uGrain'),.07);gl.uniform1f(U('uVignette'),.2);gl.uniform1f(U('uTrailR'),20*1.6/H);gl.uniform1f(U('uTextOn'),1);gl.uniform1f(U('uWordIdx'),wordIdx);gl.uniform1f(U('uWordMix'),wordMix);
+gl.uniform4f(U('uRect'),rx0/W,ry0/H,(rx0+rw)/W,ry1/H);gl.uniform2f(U('uEyeV'),1-cBot,1-cTop);
+gl.uniform2fv(U('uWords'),new Float32Array(words.flat()));
+// wake: current cursor + trail going back to the left along the baseline of "unexpected"
+const [wx,wy]=wake.split(',').map(Number);const tr=[];for(let i=0;i<12;i++){tr.push(wx-i*.012,1-wy+ i*.003,Math.pow(1-i/12,1.5)*(wx>=0?1:0))}gl.uniform3fv(U('uTrail'),new Float32Array(tr));
+gl.uniform3f(U('uSphere'),.648,1-.455,.104);gl.uniform3f(U('uInk'),...[0x24,0x1f,0x26].map(v=>Math.pow(v/255,2.2)));
+gl.viewport(0,0,W,H);gl.drawArrays(gl.TRIANGLES,0,3);window.DONE=true;
+})().catch(e=>{window.ERR=window.ERR||String(e)});
+</script>
